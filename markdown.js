@@ -1,6 +1,6 @@
 // Rezept <-> Markdown. Das Format ist bewusst gut lesbar und lässt sich verlustfrei zurücklesen.
 
-export const UNITS = ['g', 'kg', 'ml', 'l', 'cl', 'EL', 'TL', 'Msp', 'Prise', 'Stk', 'Zehe', 'Scheibe', 'Bund', 'Dose', 'Pck', 'Tasse'];
+export const UNITS = ['g', 'kg', 'ml', 'l', 'cl', 'EL', 'TL', 'Msp', 'Prise', 'Stk', 'Zehe', 'Scheibe', 'Flocke', 'Bund', 'Dose', 'Becher', 'Packung', 'Tasse'];
 
 const AMOUNT = /^([\d½¼¾⅓⅔]+(?:[.,/–-]\d+)?)\s+/;
 
@@ -10,9 +10,11 @@ export function recipeToMarkdown(r, imageNames) {
     ['id', r.id],
     ['name', r.name],
     ['tags', r.tags],
+    ['anlass', r.occasions],
     ['portionen', r.servings ?? null],
     ['geraete', devices],
     ['bilder', imageNames],
+    ['reihenfolge', r.order ?? null],
     ['erstellt', r.created],
     ['geaendert', r.updated],
   ].map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
@@ -68,10 +70,12 @@ export function markdownToRecipe(md) {
     id: fm.id || crypto.randomUUID(),
     name: fm.name || (md.match(/^# (.+)$/m) || [])[1] || 'Ohne Namen',
     tags: Array.isArray(fm.tags) ? fm.tags : [],
+    occasions: Array.isArray(fm.anlass) ? fm.anlass : [],
     servings: typeof fm.portionen === 'number' ? fm.portionen : null,
     ingredients,
     steps: steps.map(parts => parseStep(parts.join('\n'))),
     imageNames: Array.isArray(fm.bilder) ? fm.bilder : [],
+    order: typeof fm.reihenfolge === 'number' ? fm.reihenfolge : null,
     created: fm.erstellt || now,
     updated: fm.geaendert || now,
   };

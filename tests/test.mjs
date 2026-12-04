@@ -8,6 +8,7 @@ const recipe = {
   id: 'abc-123',
   name: 'Paprika-Hähnchen (scharf)',
   tags: ['Chicken', 'Auflauf, schnell'],
+  occasions: ['Abends', 'Weihnachten'],
   servings: 4,
   ingredients: [
     { amount: '400', unit: 'g', name: 'Hähnchenbrust', note: '' },
@@ -15,12 +16,16 @@ const recipe = {
     { amount: '1,5', unit: 'EL', name: 'Olivenöl', note: '' },
     { amount: '', unit: '', name: 'Salz', note: 'nach Geschmack' },
     { amount: '2', unit: '', name: 'große Zwiebeln', note: '' },
+    { amount: '1', unit: 'Packung', name: 'Sahne', note: '' },
+    { amount: '1', unit: 'Becher', name: 'Joghurt', note: '' },
+    { amount: '2', unit: 'Flocke', name: 'Butter', note: '' },
   ],
   steps: [
     { text: 'Ofen vorheizen.', minutes: 10, devices: ['Ofen'] },
     { text: 'Gemüse schneiden.\nAlles mischen.', minutes: null, devices: [] },
     { text: 'Im Airfryer garen.', minutes: 18, devices: ['Airfryer', 'Mein Gerät'] },
   ],
+  order: 3,
   created: '2026-12-01T10:00:00.000Z',
   updated: '2026-12-02T10:00:00.000Z',
 };

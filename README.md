@@ -45,9 +45,11 @@ Rezepte/
 id: "b2510681-…"
 name: "Tomatensuppe"
 tags: ["Suppe","Vegetarisch"]
+anlass: ["Mittags"]
 portionen: 2
 geraete: ["Ofen","Mixer","Topf"]
 bilder: ["bild-1.jpg"]
+reihenfolge: 0
 erstellt: "2026-12-04T00:35:53.118Z"
 geaendert: "2026-12-04T00:35:53.118Z"
 ---

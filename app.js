@@ -2,9 +2,21 @@ import * as db from './store.js';
 import { UNITS, recipeToMarkdown, markdownToRecipe, devicesOf, totalMinutes, slug } from './markdown.js';
 import { createZip, readZip } from './zip.js';
 
-const PRESET_TAGS = ['Suppe', 'Auflauf', 'Pasta', 'Lasagne', 'Chicken', 'Rind', 'Fisch', 'Vegetarisch', 'Vegan',
-  'Salat', 'Frühstück', 'Dessert', 'Backen', 'Snack', 'Schnell', 'Meal Prep'];
+// Vorgaben für die Auswahlfelder. Selbst angelegte Einträge werden zusätzlich gespeichert.
+const PRESETS = {
+  occasions: ['Morgens', 'Mittags', 'Abends', 'Zwischendurch', 'Event', 'Party', 'Geburtstag',
+    'Weihnachten', 'Ostern', 'Silvester', 'Grillen'],
+  tags: ['Suppe', 'Auflauf', 'Pasta', 'Lasagne', 'Chicken', 'Rind', 'Fisch', 'Vegetarisch', 'Vegan',
+    'Salat', 'Platte', 'Raclette', 'Frühstück', 'Dessert', 'Backen', 'Snack', 'Schnell', 'Meal Prep'],
+};
+const PICKER_LABEL = { occasions: ['Anlass', 'Anlass'], tags: ['Tags', 'Tag'] };
 const PRESET_DEVICES = ['Ofen', 'Herd', 'Airfryer', 'Pfanne', 'Topf', 'Mikrowelle', 'Mixer', 'Grill', 'Wok', 'Küchenmaschine'];
+const THEMES = [
+  { id: 'rosa', name: 'Rosa', colors: ['#fdf6f8', '#db2777'] },
+  { id: 'lila', name: 'Lila', colors: ['#f8f6fc', '#7c3aed'] },
+  { id: 'nacht', name: 'Nacht', colors: ['#0e0c10', '#a78bfa', '#f472b6'] },
+  { id: 'klassisch', name: 'Klassisch', colors: ['#f7f5f2', '#c2410c'] },
+];
 
 const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
@@ -15,7 +27,8 @@ let recipes = [];
 let draft = null;
 let backupFile = null;
 let listScroll = 0;
-const filter = { q: '', tags: new Set(), devices: new Set() };
+let sorting = false;
+const filter = { q: '', occasions: new Set(), tags: new Set(), devices: new Set() };
 
 // ---------- Helfer ----------
 
@@ -24,14 +37,17 @@ const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const ICON = {
   back: svg('<path d="M15 18l-6-6 6-6"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
-  box: svg('<path d="M21 8v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8M2 4h20v4H2zM10 12h4"/>'),
+  sliders: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
   search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>'),
   clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   people: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
   pot: svg('<path d="M4 10h16v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM2 10h2M20 10h2M9 6V4M15 6V4M12 6V3"/>'),
   camera: svg('<path d="M3 8a1 1 0 0 1 1-1h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><circle cx="12" cy="13" r="3.5"/>'),
   x: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
+  grip: svg('<circle cx="9" cy="6" r="1" fill="currentColor"/><circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="9" cy="12" r="1" fill="currentColor"/><circle cx="15" cy="12" r="1" fill="currentColor"/><circle cx="9" cy="18" r="1" fill="currentColor"/><circle cx="15" cy="18" r="1" fill="currentColor"/>'),
+  copy: svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
 };
+const GRIP = `<span class="grip" data-grip aria-label="Verschieben">${ICON.grip}</span>`;
 
 const urls = new WeakMap();
 const url = blob => { if (!urls.has(blob)) urls.set(blob, URL.createObjectURL(blob)); return urls.get(blob); };
@@ -41,16 +57,32 @@ const uniq = list => {
   return list.filter(x => !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
 };
 const has = (list, v) => list.some(x => x.toLowerCase() === v.toLowerCase());
-const allTags = () => uniq([...PRESET_TAGS, ...recipes.flatMap(r => r.tags)]);
+const saved = field => JSON.parse(localStorage[`custom-${field}`] || '[]');
+const remember = (field, v) => { localStorage[`custom-${field}`] = JSON.stringify(uniq([...saved(field), v])); };
+const allOf = field => uniq([...PRESETS[field], ...saved(field), ...recipes.flatMap(r => r[field])]);
 const allDevices = () => uniq([...PRESET_DEVICES, ...recipes.flatMap(devicesOf), ...(draft ? devicesOf(draft) : [])]);
 const ext = blob => ({ 'image/png': 'png', 'image/webp': 'webp' }[blob.type] || 'jpg');
 const mime = name => ({ png: 'image/png', webp: 'image/webp', heic: 'image/heic' }[name.split('.').pop().toLowerCase()] || 'image/jpeg');
+const topOrder = () => Math.min(0, ...recipes.map(r => r.order)) - 1;
 
-const SOFT = ['#e9dcc9', '#dfe5d3', '#e6d4d0', '#d5dde6', '#e8e0c4', '#dcd6e6'];
-const tint = s => SOFT[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % SOFT.length];
+function sortRecipes() {
+  recipes.sort((a, b) => (a.order ?? -Infinity) - (b.order ?? -Infinity) || b.updated.localeCompare(a.updated));
+}
 
 async function load() {
-  recipes = (await db.getAll()).sort((a, b) => b.updated.localeCompare(a.updated));
+  recipes = await db.getAll();
+  for (const r of recipes) r.occasions ??= [];
+  sortRecipes();
+  if (recipes.some(r => typeof r.order !== 'number')) {
+    for (const [n, r] of recipes.entries()) { r.order = n; await db.put(r); }
+  }
+}
+
+function applyTheme(id) {
+  document.documentElement.dataset.theme = id;
+  localStorage.theme = id;
+  document.querySelector('meta[name=theme-color]').content =
+    getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
 }
 
 // ---------- Routing ----------
@@ -66,35 +98,39 @@ function route() {
 
 function renderList() {
   draft = null;
-  const tags = uniq(recipes.flatMap(r => r.tags));
-  const devices = uniq(recipes.flatMap(devicesOf));
-  const chip = (v, kind, on) => `<button class="chip${on ? ' on' : ''}" data-act="filter" data-kind="${kind}" data-v="${h(v)}">${kind === 'devices' ? ICON.pot : ''}${h(v)}</button>`;
+  const used = {
+    occasions: uniq(recipes.flatMap(r => r.occasions)),
+    tags: uniq(recipes.flatMap(r => r.tags)),
+    devices: uniq(recipes.flatMap(devicesOf)),
+  };
+  const groups = Object.entries(used).filter(([, vals]) => vals.length).map(([kind, vals]) =>
+    vals.map(v => `<button class="chip${filter[kind].has(v) ? ' on' : ''}" data-act="filter" data-kind="${kind}" data-v="${h(v)}">${kind === 'devices' ? ICON.pot : ''}${h(v)}</button>`).join(''));
 
   app.innerHTML = `
     <header class="top">
       <h1>Rezepte</h1>
-      <button class="icon-btn" data-act="backup" aria-label="Backup">${ICON.box}</button>
+      <div class="top-actions">
+        ${recipes.length > 1 ? `<button class="pill" data-act="sort">${sorting ? 'Fertig' : 'Sortieren'}</button>` : ''}
+        ${sorting ? '' : `<button class="icon-btn" data-act="settings" aria-label="Einstellungen">${ICON.sliders}</button>`}
+      </div>
     </header>
-    ${needsBackup() ? `<button class="banner" data-act="backup"><span>Deine Rezepte sind noch nicht gesichert.</span><b>Backup</b></button>` : ''}
-    ${recipes.length ? `
-      <label class="search">${ICON.search}<input type="search" id="q" placeholder="Rezepte, Zutaten, Tags …" value="${h(filter.q)}" autocomplete="off"></label>
-      ${tags.length + devices.length ? `<div class="chips scroll">
-        ${tags.map(t => chip(t, 'tags', filter.tags.has(t))).join('')}
-        ${tags.length && devices.length ? '<span class="sep"></span>' : ''}
-        ${devices.map(d => chip(d, 'devices', filter.devices.has(d))).join('')}
-      </div>` : ''}` : ''}
+    ${sorting ? `<p class="muted hint">Halte den Griff oben rechts gedrückt und zieh das Rezept an seinen Platz.</p>` : `
+      ${needsBackup() ? `<button class="banner" data-act="settings"><span>Deine Rezepte sind noch nicht gesichert.</span><b>Backup</b></button>` : ''}
+      ${recipes.length ? `
+        <label class="search">${ICON.search}<input type="search" id="q" placeholder="Rezepte, Zutaten, Tags …" value="${h(filter.q)}" autocomplete="off"></label>
+        ${groups.length ? `<div class="chips scroll">${groups.join('<span class="sep"></span>')}</div>` : ''}` : ''}`}
     <div id="grid"></div>
-    <a class="fab" href="#new" aria-label="Neues Rezept">${ICON.plus}</a>`;
+    ${sorting ? '' : `<a class="fab" href="#new" aria-label="Neues Rezept">${ICON.plus}</a>`}`;
   renderGrid();
   scrollTo(0, listScroll);
 }
 
 function matches(r) {
-  const tags = r.tags.map(t => t.toLowerCase());
-  const devs = devicesOf(r).map(d => d.toLowerCase());
-  if ([...filter.tags].some(t => !tags.includes(t.toLowerCase()))) return false;
-  if ([...filter.devices].some(d => !devs.includes(d.toLowerCase()))) return false;
-  const text = [r.name, ...tags, ...devs, ...r.ingredients.flatMap(i => [i.name, i.note])].join(' ').toLowerCase();
+  const vals = { occasions: r.occasions, tags: r.tags, devices: devicesOf(r) };
+  for (const kind of Object.keys(vals)) {
+    if ([...filter[kind]].some(v => !has(vals[kind], v))) return false;
+  }
+  const text = [r.name, ...r.occasions, ...r.tags, ...vals.devices, ...r.ingredients.flatMap(i => [i.name, i.note])].join(' ').toLowerCase();
   return filter.q.toLowerCase().split(/\s+/).every(w => text.includes(w));
 }
 
@@ -104,15 +140,17 @@ function renderGrid() {
     grid.innerHTML = `<div class="empty"><div class="empty-icon">${ICON.pot}</div><p>Noch keine Rezepte.</p><p class="muted">Tippe auf + und leg dein erstes an.</p></div>`;
     return;
   }
-  const list = recipes.filter(matches);
+  const list = sorting ? recipes : recipes.filter(matches);
   grid.className = list.length ? 'grid' : '';
   grid.innerHTML = list.length ? list.map(r => {
     const min = totalMinutes(r);
-    const sub = [min ? fmtTime(min) : '', r.tags[0] || ''].filter(Boolean).join(' · ');
-    return `<a class="card" href="#r/${r.id}">
-      <div class="thumb" style="background:${tint(r.name)}">${r.images[0] ? `<img src="${url(r.images[0])}" alt="" loading="lazy">` : `<span>${h(r.name[0])}</span>`}</div>
-      <h3>${h(r.name)}</h3>${sub ? `<p>${h(sub)}</p>` : ''}
-    </a>`;
+    const sub = [min ? fmtTime(min) : '', r.occasions[0] || r.tags[0] || ''].filter(Boolean).join(' · ');
+    const inner = `
+      <div class="thumb">${r.images[0] ? `<img src="${url(r.images[0])}" alt="" loading="lazy">` : `<span>${h(r.name[0])}</span>`}</div>
+      <h3>${h(r.name)}</h3>${sub ? `<p>${h(sub)}</p>` : ''}`;
+    return sorting
+      ? `<div class="card sortable" data-sort="recipe" data-id="${r.id}">${inner}${GRIP}</div>`
+      : `<a class="card" href="#r/${r.id}">${inner}</a>`;
   }).join('') : `<div class="empty"><p class="muted">Nichts gefunden.</p></div>`;
 }
 
@@ -136,7 +174,10 @@ function renderDetail(r) {
     ${r.images.length ? `<div class="gallery">${r.images.map(b => `<img src="${url(b)}" alt="">`).join('')}</div>` : ''}
     <article class="recipe">
       <h1>${h(r.name)}</h1>
-      ${r.tags.length ? `<div class="chips">${r.tags.map(t => `<span class="chip">${h(t)}</span>`).join('')}</div>` : ''}
+      ${r.occasions.length + r.tags.length ? `<div class="chips">
+        ${r.occasions.map(t => `<span class="chip soft">${h(t)}</span>`).join('')}
+        ${r.tags.map(t => `<span class="chip">${h(t)}</span>`).join('')}
+      </div>` : ''}
       ${min || r.servings || devs.length ? `<div class="facts">
         ${min ? fact(ICON.clock, fmtTime(min), 'Zeit') : ''}
         ${r.servings ? fact(ICON.people, r.servings, r.servings === 1 ? 'Portion' : 'Portionen') : ''}
@@ -153,8 +194,18 @@ function renderDetail(r) {
             ${s.devices.map(d => `<span>${ICON.pot}${h(d)}</span>`).join('')}
           </div>` : ''}
         </div></li>`).join('')}</ol>` : ''}
+      <button class="btn dup" data-act="duplicate" data-id="${r.id}">Rezept duplizieren</button>
     </article>`;
   scrollTo(0, 0);
+}
+
+async function duplicate(id) {
+  const src = recipes.find(r => r.id === id);
+  const now = new Date().toISOString();
+  const copy = { ...structuredClone(src), id: crypto.randomUUID(), name: `${src.name} (Kopie)`, order: topOrder(), created: now, updated: now };
+  await db.put(copy);
+  await load();
+  location.replace(`#edit/${copy.id}`);
 }
 
 // ---------- Bearbeiten ----------
@@ -165,11 +216,20 @@ const blankStep = () => ({ text: '', minutes: null, devices: [] });
 function startEdit(id) {
   const r = id && recipes.find(x => x.id === id);
   draft = r ? structuredClone(r) : {
-    id: crypto.randomUUID(), name: '', tags: [], servings: null, images: [],
-    ingredients: [blankIngredient()], steps: [blankStep()], created: null, updated: null,
+    id: crypto.randomUUID(), name: '', occasions: [], tags: [], servings: null, images: [],
+    ingredients: [blankIngredient()], steps: [blankStep()], order: null, created: null, updated: null,
   };
   renderEditor();
   scrollTo(0, 0);
+}
+
+function pickerHtml(field) {
+  const [title, one] = PICKER_LABEL[field];
+  return `
+    <h2>${title}</h2>
+    ${draft[field].length ? `<div class="chips">${draft[field].map((t, i) => `<button type="button" class="chip on" data-act="rm-val" data-field="${field}" data-i="${i}">${h(t)}<i>${ICON.x}</i></button>`).join('')}</div>` : ''}
+    <label class="search small">${ICON.search}<input id="${field}-input" data-picker="${field}" placeholder="${one} suchen oder neu anlegen" autocomplete="off" enterkeyhint="done"></label>
+    <div id="${field}-suggest" class="chips"></div>`;
 }
 
 function renderEditor(focusId) {
@@ -190,14 +250,12 @@ function renderEditor(focusId) {
       <label class="inline-field">${ICON.people}<span>Portionen</span>
         <input type="number" inputmode="numeric" min="1" data-bind="servings" value="${draft.servings ?? ''}" placeholder="–"></label>
 
-      <h2>Tags</h2>
-      ${draft.tags.length ? `<div class="chips">${draft.tags.map((t, i) => `<button type="button" class="chip on" data-act="rm-tag" data-i="${i}">${h(t)}<i>${ICON.x}</i></button>`).join('')}</div>` : ''}
-      <label class="search small">${ICON.search}<input id="tag-input" placeholder="Tag suchen oder neu anlegen" autocomplete="off" enterkeyhint="done"></label>
-      <div id="tag-suggest" class="chips"></div>
+      ${pickerHtml('occasions')}
+      ${pickerHtml('tags')}
 
       <h2>Zutaten</h2>
       ${draft.ingredients.map((ing, i) => `
-        <div class="ing-row">
+        <div class="ing-row" data-sort="ing" data-i="${i}">
           <input class="amt" inputmode="decimal" placeholder="Menge" data-bind="ingredients.${i}.amount" value="${h(ing.amount)}">
           <select data-bind="ingredients.${i}.unit" aria-label="Einheit">
             <option value="">–</option>${UNITS.map(u => `<option${u === ing.unit ? ' selected' : ''}>${u}</option>`).join('')}
@@ -205,19 +263,21 @@ function renderEditor(focusId) {
           <input placeholder="Zutat" list="ing-names" data-bind="ingredients.${i}.name" value="${h(ing.name)}">
           <button type="button" class="rm" data-act="rm-ing" data-i="${i}" aria-label="Zutat entfernen">${ICON.x}</button>
           <input class="note" placeholder="Info, z. B. rot, gehackt, TK" data-bind="ingredients.${i}.note" value="${h(ing.note)}">
+          ${GRIP}
         </div>`).join('')}
       <datalist id="ing-names">${ingNames.map(n => `<option value="${h(n)}">`).join('')}</datalist>
       <button type="button" class="add-row" data-act="add-ing">${ICON.plus}Zutat</button>
 
       <h2>Zubereitung</h2>
       ${draft.steps.map((s, i) => `
-        <div class="step-edit">
+        <div class="step-edit" data-sort="step" data-i="${i}">
           <div class="step-head">
+            ${GRIP}
             <span class="num">${i + 1}</span>
             <label class="minutes">${ICON.clock}<input type="number" inputmode="numeric" min="0" placeholder="0" data-bind="steps.${i}.minutes" value="${s.minutes ?? ''}">min</label>
             <button type="button" class="rm" data-act="rm-step" data-i="${i}" aria-label="Schritt entfernen">${ICON.x}</button>
           </div>
-          <textarea rows="2" placeholder="Was ist zu tun?" data-bind="steps.${i}.text">${h(s.text)}</textarea>
+          <div class="grow" data-value="${h(s.text)}"><textarea rows="3" placeholder="Was ist zu tun?" data-bind="steps.${i}.text">${h(s.text)}</textarea></div>
           <div class="chips scroll">
             ${allDevices().map(d => `<button type="button" class="chip${has(s.devices, d) ? ' on' : ''}" data-act="toggle-dev" data-i="${i}" data-v="${h(d)}">${h(d)}</button>`).join('')}
             <button type="button" class="chip ghost" data-act="new-dev" data-i="${i}">${ICON.plus}Gerät</button>
@@ -227,24 +287,27 @@ function renderEditor(focusId) {
 
       ${isNew ? '' : `<button type="button" class="danger" data-act="delete">Rezept löschen</button>`}
     </form>`;
-  renderTagSuggestions();
+  renderSuggestions('occasions');
+  renderSuggestions('tags');
   if (focusId) document.getElementById(focusId)?.focus();
 }
 
-function renderTagSuggestions() {
-  const input = document.getElementById('tag-input');
-  const q = input.value.trim();
-  const options = allTags().filter(t => !has(draft.tags, t) && t.toLowerCase().includes(q.toLowerCase())).slice(0, 14);
-  const create = q && !has(allTags(), q) ? `<button type="button" class="chip ghost" data-act="add-tag" data-v="${h(q)}">${ICON.plus}„${h(q)}“ anlegen</button>` : '';
-  document.getElementById('tag-suggest').innerHTML = create + options.map(t => `<button type="button" class="chip" data-act="add-tag" data-v="${h(t)}">${h(t)}</button>`).join('');
+function renderSuggestions(field) {
+  const q = document.getElementById(`${field}-input`).value.trim();
+  const all = allOf(field);
+  const options = all.filter(t => !has(draft[field], t) && t.toLowerCase().includes(q.toLowerCase())).slice(0, 14);
+  const create = q && !has(all, q) ? `<button type="button" class="chip ghost" data-act="add-val" data-field="${field}" data-v="${h(q)}">${ICON.plus}„${h(q)}“ anlegen</button>` : '';
+  document.getElementById(`${field}-suggest`).innerHTML = create +
+    options.map(t => `<button type="button" class="chip" data-act="add-val" data-field="${field}" data-v="${h(t)}">${h(t)}</button>`).join('');
 }
 
-function addTag(v) {
+function addValue(field, v) {
   v = v.trim();
   if (!v) return;
-  const existing = allTags().find(t => t.toLowerCase() === v.toLowerCase());
-  if (!has(draft.tags, v)) draft.tags.push(existing || v);
-  renderEditor('tag-input');
+  const existing = allOf(field).find(t => t.toLowerCase() === v.toLowerCase());
+  if (!existing) remember(field, v);
+  if (!has(draft[field], v)) draft[field].push(existing || v);
+  renderEditor(`${field}-input`);
 }
 
 function bind(el) {
@@ -269,16 +332,17 @@ async function resize(file) {
 
 async function save() {
   const now = new Date().toISOString();
+  const isNew = !recipes.some(x => x.id === draft.id);
   const r = {
     ...draft,
     name: draft.name.trim(),
     ingredients: draft.ingredients.filter(i => i.name.trim()).map(i => ({ ...i, amount: i.amount.trim(), name: i.name.trim(), note: i.note.trim() })),
     steps: draft.steps.filter(s => s.text.trim()).map(s => ({ ...s, text: s.text.trim() })),
+    order: isNew ? topOrder() : draft.order,
     created: draft.created || now,
     updated: now,
   };
   if (!r.name) return alert('Bitte gib dem Rezept einen Namen.');
-  const isNew = !recipes.some(x => x.id === r.id);
   await db.put(r);
   await load();
   if (isNew) location.replace(`#r/${r.id}`);
@@ -290,7 +354,56 @@ function leave() {
   else location.replace('#');
 }
 
-// ---------- Backup ----------
+// ---------- Verschieben (Finger oder Maus am Griff) ----------
+
+function startDrag(e, item) {
+  e.preventDefault();
+  const list = item.parentElement;
+  const group = item.dataset.sort;
+  const items = () => [...list.children].filter(el => el.dataset.sort === group);
+  item.classList.add('dragging');
+
+  const move = ev => {
+    if (ev.clientY < 90) scrollBy(0, -12);
+    else if (ev.clientY > innerHeight - 90) scrollBy(0, 12);
+    const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(`[data-sort="${group}"]`);
+    if (!over || over === item || over.parentElement !== list) return;
+    const all = items();
+    const down = all.indexOf(item) < all.indexOf(over);
+    if (group !== 'recipe') {
+      // Erst tauschen, wenn der Finger über die Mitte ist – sonst flackert es bei unterschiedlich hohen Zeilen.
+      const r = over.getBoundingClientRect();
+      const mid = r.top + r.height / 2;
+      if (down ? ev.clientY < mid : ev.clientY > mid) return;
+    }
+    list.insertBefore(item, down ? over.nextSibling : over);
+  };
+  const up = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    item.classList.remove('dragging');
+    reorder(group, items());
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+}
+
+async function reorder(group, els) {
+  const idx = els.map(el => Number(el.dataset.i));
+  if (group === 'ing') { draft.ingredients = idx.map(i => draft.ingredients[i]); renderEditor(); }
+  if (group === 'step') { draft.steps = idx.map(i => draft.steps[i]); renderEditor(); }
+  if (group === 'recipe') {
+    for (const [n, el] of els.entries()) {
+      const r = recipes.find(x => x.id === el.dataset.id);
+      if (r.order !== n) { r.order = n; await db.put(r); }
+    }
+    sortRecipes();
+  }
+}
+
+// ---------- Einstellungen & Backup ----------
 
 async function buildBackup() {
   const enc = new TextEncoder();
@@ -306,10 +419,23 @@ async function buildBackup() {
   return new File([createZip(files)], 'rezepte-backup.zip', { type: 'application/zip' });
 }
 
-async function openBackup() {
+function themeButtons() {
+  const current = document.documentElement.dataset.theme;
+  return THEMES.map(t => {
+    const step = 100 / t.colors.length;
+    const stops = t.colors.map((c, n) => `${c} ${n * step}% ${(n + 1) * step}%`).join(', ');
+    return `<button class="theme${t.id === current ? ' on' : ''}" data-act="theme" data-v="${t.id}">
+      <span class="swatch" style="background:linear-gradient(135deg, ${stops})"></span>${t.name}</button>`;
+  }).join('');
+}
+
+async function openSettings() {
   const last = localStorage.lastBackup;
   sheet.innerHTML = `
-    <div class="sheet-head"><h2>Backup</h2><button class="link strong" data-act="close">Fertig</button></div>
+    <div class="sheet-head"><h2>Einstellungen</h2><button class="link strong" data-act="close">Fertig</button></div>
+    <h3>Farbe</h3>
+    <div class="themes" id="themes">${themeButtons()}</div>
+    <h3>Backup</h3>
     <p class="muted">Deine Rezepte sind nur auf diesem Gerät gespeichert. Sichere sie ab und zu als Datei, am besten in iCloud Drive.</p>
     <button class="btn primary" id="export-btn" data-act="export" disabled>Backup wird vorbereitet …</button>
     <button class="btn" data-act="import">Backup laden</button>
@@ -377,14 +503,17 @@ app.addEventListener('click', async e => {
   }
   const i = Number(el.dataset.i);
   const v = el.dataset.v;
+  const field = el.dataset.field;
   switch (el.dataset.act) {
-    case 'backup': return openBackup();
+    case 'settings': return openSettings();
+    case 'sort': sorting = !sorting; return renderList();
     case 'filter': {
       const set = filter[el.dataset.kind];
       set.has(v) ? set.delete(v) : set.add(v);
       listScroll = scrollY;
       return renderList();
     }
+    case 'duplicate': return duplicate(el.dataset.id);
     case 'cancel': return leave();
     case 'save': return save();
     case 'delete':
@@ -394,8 +523,8 @@ app.addEventListener('click', async e => {
       return location.replace('#');
     case 'add-img': return pickImages.click();
     case 'rm-img': draft.images.splice(i, 1); return renderEditor();
-    case 'add-tag': return addTag(v);
-    case 'rm-tag': draft.tags.splice(i, 1); return renderEditor();
+    case 'add-val': return addValue(field, v);
+    case 'rm-val': draft[field].splice(i, 1); return renderEditor();
     case 'add-ing': draft.ingredients.push(blankIngredient()); return renderEditor();
     case 'rm-ing': draft.ingredients.splice(i, 1); return renderEditor();
     case 'add-step': draft.steps.push(blankStep()); return renderEditor();
@@ -414,23 +543,37 @@ app.addEventListener('click', async e => {
   }
 });
 
+app.addEventListener('pointerdown', e => {
+  const grip = e.target.closest('[data-grip]');
+  if (grip) startDrag(e, grip.closest('[data-sort]'));
+});
+
 app.addEventListener('input', e => {
-  if (e.target.id === 'q') { filter.q = e.target.value; renderGrid(); }
-  else if (e.target.id === 'tag-input') renderTagSuggestions();
-  else if (e.target.dataset.bind) bind(e.target);
+  const t = e.target;
+  if (t.id === 'q') { filter.q = t.value; renderGrid(); }
+  else if (t.dataset.picker) renderSuggestions(t.dataset.picker);
+  else if (t.dataset.bind) {
+    bind(t);
+    if (t.tagName === 'TEXTAREA') t.parentElement.dataset.value = t.value;
+  }
 });
 app.addEventListener('change', e => { if (e.target.tagName === 'SELECT') bind(e.target); });
 app.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target.id === 'tag-input') { e.preventDefault(); addTag(e.target.value); }
+  if (e.key === 'Enter' && e.target.dataset.picker) { e.preventDefault(); addValue(e.target.dataset.picker, e.target.value); }
 });
 app.addEventListener('submit', e => e.preventDefault());
 
 sheet.addEventListener('click', e => {
   if (e.target === sheet) return sheet.close();
-  const act = e.target.closest('[data-act]')?.dataset.act;
+  const el = e.target.closest('[data-act]');
+  const act = el?.dataset.act;
   if (act === 'close') sheet.close();
   if (act === 'export' && backupFile) exportBackup();
   if (act === 'import') pickBackup.click();
+  if (act === 'theme') {
+    applyTheme(el.dataset.v);
+    document.getElementById('themes').innerHTML = themeButtons();
+  }
 });
 
 pickImages.addEventListener('change', async () => {
@@ -446,10 +589,12 @@ pickBackup.addEventListener('change', async () => {
   pickBackup.value = '';
 });
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { sorting = false; route(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(localStorage.theme || 'rosa'));
 
 // ---------- Start ----------
 
+applyTheme(localStorage.theme || 'rosa');
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 await load();

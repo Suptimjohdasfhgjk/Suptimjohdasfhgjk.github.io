@@ -1,6 +1,6 @@
 // Offline: Die App-Dateien werden beim ersten Öffnen gespeichert.
 // Nach einem Update hier die Versionsnummer erhöhen, damit das iPhone die neue Version lädt.
-const CACHE = 'rezepte-v1';
+const CACHE = 'rezepte-v2';
 const FILES = [
   './', 'index.html', 'styles.css', 'app.js', 'store.js', 'markdown.js', 'zip.js',
   'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
